@@ -53,3 +53,7 @@ irm https://raw.githubusercontent.com/ayii0111/cr-win/main/uninstall.ps1 | iex
 - 把 `bin\` 加進使用者 PATH，**不會**修改 PowerShell 設定檔（`$PROFILE`）
 - 若執行原則（execution policy）不允許執行本機 `.ps1`，會把 CurrentUser 範圍設為 `RemoteSigned`
 - 移除時只刪除本工具的檔案；`bin\` 清空後才會從 PATH 移除。執行原則不會改回
+
+## 指令名稱衝突
+
+Windows 的 PATH 一律是「系統 PATH 在前、使用者 PATH 在後」。若系統 PATH 中已有同名程式（例如 MinGW 的 `cc.exe`），會優先執行那個程式，安裝時會顯示警告。遇到這種情況，可用完整路徑執行 `& "$env:LOCALAPPDATA\cc-win-tools\bin\cr.ps1"`，或把衝突程式所在的資料夾從系統 PATH 移除。
