@@ -1,0 +1,99 @@
+name: Test
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]   # Windows PowerShell 5.1 and PowerShell 7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse all scripts (${{ matrix.shell }})
+        shell: ${{ matrix.shell }}
+        run: |
+          $bad = 0
+          foreach ($f in Get-ChildItem -Filter *.ps1) {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs)
+            foreach ($e in $errs) { Write-Host "$($f.Name): $e"; $bad++ }
+          }
+          if ($bad) { throw "$bad parse error(s)" }
+
+      - name: Install with irm | iex, test, uninstall (${{ matrix.shell }})
+        shell: ${{ matrix.shell }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert($ok, $msg) { if (-not $ok) { throw "ASSERT FAILED: $msg" } }
+          # Fake claude: records its working directory and arguments.
+          $fake = Join-Path $env:RUNNER_TEMP 'fakebin'
+          New-Item -ItemType Directory -Force $fake | Out-Null
+          Set-Content -Encoding ASCII "$fake\claude.cmd" "@echo %CD%^|%*> `"$env:RUNNER_TEMP\claude-call.txt`""
+          $env:Path = "$fake;$env:Path"
+          $proj = Join-Path $env:RUNNER_TEMP 'proj dir'
+          New-Item -ItemType Directory -Force $proj | Out-Null
+          function Last-Call { (Get-Content "$env:RUNNER_TEMP\claude-call.txt" -Raw).Trim() }
+          $bin = Join-Path $env:LOCALAPPDATA 'cc-win-tools\bin'
+
+          Get-Content .\install.ps1 -Raw | Invoke-Expression
+          Assert (Get-Command cr -ErrorAction SilentlyContinue) 'cr is available right after install'
+
+          $sm = Join-Path $env:LOCALAPPDATA 'cc-win-tools\cr\sm.js'
+          Assert ((Get-Item $sm).Length -gt 100000) 'sm.js downloaded'
+          # Swap in a stub that only writes the cd target, to test the wrapper's cd.
+          Copy-Item $sm "$sm.bak"
+          Set-Content -Encoding ASCII $sm "require('fs').writeFileSync(process.env.SM_CWD_FILE, process.argv[2])"
+          $start = (Get-Location).Path
+          cr $proj
+          Assert ((Get-Location).Path -eq $proj) "cr changes directory: $((Get-Location).Path)"
+          Set-Location $start
+          Set-Content -Encoding ASCII $sm "process.exit(0)"
+          cr
+          Assert ((Get-Location).Path -eq $start) 'cr stays put when sm picks no directory'
+          Move-Item -Force "$sm.bak" $sm
+
+          Get-Content .\uninstall.ps1 -Raw | Invoke-Expression
+          Assert (-not (Get-Command cr -ErrorAction SilentlyContinue)) 'cr removed'
+          Assert (-not (Test-Path $bin)) 'bin folder removed'
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          Assert ($userPath -notlike "*cc-win-tools*") 'user PATH cleaned'
+
+      - name: Install from file (.\install.ps1), test, uninstall (${{ matrix.shell }})
+        shell: ${{ matrix.shell }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert($ok, $msg) { if (-not $ok) { throw "ASSERT FAILED: $msg" } }
+          # Fake claude: records its working directory and arguments.
+          $fake = Join-Path $env:RUNNER_TEMP 'fakebin'
+          New-Item -ItemType Directory -Force $fake | Out-Null
+          Set-Content -Encoding ASCII "$fake\claude.cmd" "@echo %CD%^|%*> `"$env:RUNNER_TEMP\claude-call.txt`""
+          $env:Path = "$fake;$env:Path"
+          $proj = Join-Path $env:RUNNER_TEMP 'proj dir'
+          New-Item -ItemType Directory -Force $proj | Out-Null
+          function Last-Call { (Get-Content "$env:RUNNER_TEMP\claude-call.txt" -Raw).Trim() }
+          $bin = Join-Path $env:LOCALAPPDATA 'cc-win-tools\bin'
+
+          .\install.ps1
+          Assert (Get-Command cr -ErrorAction SilentlyContinue) 'cr is available right after install'
+
+          $sm = Join-Path $env:LOCALAPPDATA 'cc-win-tools\cr\sm.js'
+          Assert ((Get-Item $sm).Length -gt 100000) 'sm.js downloaded'
+          # Swap in a stub that only writes the cd target, to test the wrapper's cd.
+          Copy-Item $sm "$sm.bak"
+          Set-Content -Encoding ASCII $sm "require('fs').writeFileSync(process.env.SM_CWD_FILE, process.argv[2])"
+          $start = (Get-Location).Path
+          cr $proj
+          Assert ((Get-Location).Path -eq $proj) "cr changes directory: $((Get-Location).Path)"
+          Set-Location $start
+          Set-Content -Encoding ASCII $sm "process.exit(0)"
+          cr
+          Assert ((Get-Location).Path -eq $start) 'cr stays put when sm picks no directory'
+          Move-Item -Force "$sm.bak" $sm
+
+          .\uninstall.ps1
+          Assert (-not (Get-Command cr -ErrorAction SilentlyContinue)) 'cr removed'
